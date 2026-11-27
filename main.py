@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -701,12 +702,46 @@ if __name__ == "__main__":
     run_mode: Literal["tournament", "metaculus_cup", "test_questions"] = args.mode
 
     check_environment(strict=True)
-    publish_to_metaculus = True
+    # Dry run unless PUBLISH_TO_METACULUS=true is set: by default nothing is
+    # posted to Metaculus. The workflows opt in explicitly.
+    publish_to_metaculus = os.getenv("PUBLISH_TO_METACULUS", "false").lower() == "true"
     print_startup_banner(run_mode, will_publish=publish_to_metaculus)
 
-    # Configure the bot. The `llms=` block below is commented out to use
-    # whichever default models forecasting-tools picks based on your env vars;
-    # uncomment and edit to pin specific models.
+    # Model settings. Everything goes through the Anthropic API directly
+    # (ANTHROPIC_API_KEY); no other provider key is needed.
+    #
+    # Final forecasts: Claude Fable 5.2 with the same settings the tournament
+    # organizers use for their own Fable 5.2 bot (forecasting-tools
+    # run_bots.py): adaptive thinking, effort "high", no temperature.
+    claude_forecaster = GeneralLlm(
+        model="anthropic/claude-fable-5-2",
+        thinking={"type": "adaptive"},
+        output_config={"effort": "high"},
+        allowed_openai_params=["output_config"],
+        max_tokens=64000,
+        timeout=160,
+    )
+    # Research: the same model with Anthropic's server-side web search tool,
+    # so the bot looks things up itself instead of relying on a news API.
+    claude_researcher = GeneralLlm(
+        model="anthropic/claude-fable-5-2",
+        thinking={"type": "adaptive"},
+        output_config={"effort": "high"},
+        allowed_openai_params=["output_config"],
+        tools=[
+            {
+                "type": "web_search_20260209",
+                "name": "web_search",
+                "max_uses": 8,
+            }
+        ],
+        max_tokens=64000,
+        timeout=600,
+    )
+    # Small helper for parsing forecasts into structured output and for the
+    # research summary shown in comments (not used to forecast).
+    claude_helper = GeneralLlm(model="anthropic/claude-haiku-5-5", timeout=60)
+
     template_bot = FallTemplateBot2026(
         research_reports_per_question=1,
         predictions_per_research_report=5,
@@ -715,17 +750,12 @@ if __name__ == "__main__":
         folder_to_save_reports_to=None,
         skip_previously_forecasted_questions=True,
         extra_metadata_in_explanation=True,
-        # llms={
-        #     "default": GeneralLlm(
-        #         model="openrouter/openai/gpt-4o",
-        #         temperature=0.3,
-        #         timeout=40,
-        #         allowed_tries=2,
-        #     ),
-        #     "summarizer": "openai/gpt-4o-mini",
-        #     "researcher": "asknews/news-summaries",
-        #     "parser": "openai/gpt-4o-mini",
-        # },
+        llms={
+            "default": claude_forecaster,
+            "summarizer": claude_helper,
+            "researcher": claude_researcher,
+            "parser": claude_helper,
+        },
     )
 
     # Per-mode tournament URL shown in the summary banner footer. These
