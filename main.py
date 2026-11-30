@@ -744,7 +744,10 @@ if __name__ == "__main__":
 
     template_bot = FallTemplateBot2026(
         research_reports_per_question=1,
-        predictions_per_research_report=5,
+        # One forecast per question to keep the cost down. The 2026-11-29 dry
+        # run with 5 cost about $4 per question; aggregating several forecasts
+        # showed no clear gain in the Spring 2026 bot-maker survey.
+        predictions_per_research_report=1,
         use_research_summary_to_forecast=False,
         publish_reports_to_metaculus=publish_to_metaculus,
         folder_to_save_reports_to=None,
