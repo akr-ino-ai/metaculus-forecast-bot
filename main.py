@@ -42,6 +42,8 @@ from forecasting_tools import (
     structure_output,
 )
 
+from claude_research import STATS as RESEARCH_STATS, research_with_web_search
+
 dotenv.load_dotenv()
 logger = logging.getLogger(__name__)
 
@@ -157,6 +159,16 @@ class FallTemplateBot2026(ForecastBot):
                     use_advanced_filters=False,
                 )
                 research = await searcher.invoke(prompt)
+            elif isinstance(researcher, str) and researcher.startswith(
+                "claude-web-search/"
+            ):
+                research = await research_with_web_search(
+                    prompt,
+                    model=researcher.removeprefix("claude-web-search/"),
+                    effort="medium",
+                    max_searches=5,
+                    question_url=question.page_url,
+                )
             elif not researcher or researcher == "None" or researcher == "no_research":
                 research = ""
             else:
@@ -721,26 +733,11 @@ if __name__ == "__main__":
         max_tokens=64000,
         timeout=160,
     )
-    # Research: Claude with Anthropic's server-side web search tool, so the bot
-    # looks things up itself instead of relying on a news API. Research was
-    # about $3.2 of the ~$3.3 per question in the 2026-11-30 dry run with
-    # Fable 5.2 / effort high / 8 searches, so it runs on the cheaper Opus 5.5
-    # with effort medium and at most 4 searches.
-    claude_researcher = GeneralLlm(
-        model="anthropic/claude-opus-5-5",
-        thinking={"type": "adaptive"},
-        output_config={"effort": "medium"},
-        allowed_openai_params=["output_config"],
-        tools=[
-            {
-                "type": "web_search_20260209",
-                "name": "web_search",
-                "max_uses": 4,
-            }
-        ],
-        max_tokens=64000,
-        timeout=600,
-    )
+    # Research: Claude Opus 5.5 with Anthropic's server-side web search tool,
+    # called directly through the official SDK (claude_research.py). Through
+    # litellm the search often stopped early and research fell back to
+    # background knowledge (dry runs 2026-11-29..12-01).
+    claude_researcher = "claude-web-search/claude-opus-5-5"
     # Small helper for parsing forecasts into structured output and for the
     # research summary shown in comments (not used to forecast).
     claude_helper = GeneralLlm(model="anthropic/claude-haiku-5-5", timeout=60)
@@ -812,6 +809,9 @@ if __name__ == "__main__":
         )
 
     template_bot.log_report_summary(forecast_reports)
+    # Research cost is not in the framework's cost total (it bypasses litellm).
+    logger.info(RESEARCH_STATS.summary())
+    print(RESEARCH_STATS.summary())
     print_run_summary_banner(
         forecast_reports,
         will_publish=publish_to_metaculus,

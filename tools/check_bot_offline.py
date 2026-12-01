@@ -76,7 +76,10 @@ bot = ns["template_bot"]
 print("\n=== offline check ===")
 print("publish_to_metaculus:", ns["publish_to_metaculus"], "| bot.publish:", bot.publish_reports_to_metaculus)
 for purpose in ("default", "researcher", "summarizer", "parser"):
-    llm = bot.get_llm(purpose, "llm")
+    llm = bot.get_llm(purpose)
+    if isinstance(llm, str):
+        print(f"{purpose}: {llm}")
+        continue
     kw = dict(llm.litellm_kwargs)
     print(f"{purpose}: model={llm.model} kwargs={ {k: kw[k] for k in sorted(kw) if k not in ('model',)} }")
 print("stubbed network calls:", calls)
