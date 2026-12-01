@@ -88,8 +88,8 @@ check("errors counted by code", dict(cr.STATS.errors) == {"too_many_requests": 1
 expected = (1000 * 4 + 100 * 20 + 2000 * 4 + 500 * 20) / 1e6 + 3 * 0.01
 check("cost includes tokens and searches", abs(cr.STATS.cost_usd - expected) < 1e-9)
 first = msgs.calls[0]
-check("request uses web_search_20260209",
-      first["tools"][0]["type"] == "web_search_20260209" and first["tools"][0]["max_uses"] == 5)
+check("request uses web_search_20250305 by default",
+      first["tools"][0]["type"] == "web_search_20250305" and first["tools"][0]["max_uses"] == 5)
 check("request sets adaptive thinking and effort",
       first["thinking"] == {"type": "adaptive"} and first["output_config"] == {"effort": "medium"})
 check("request has no temperature or budget_tokens",
@@ -110,13 +110,13 @@ out, msgs = run([NS(model="claude-opus-5-5", stop_reason="refusal", usage=usage(
 check("refusal returns empty research", out == "")
 
 # 5. Workflow overrides pick the tool type and max_uses; "no search" wording is counted.
-os.environ["RESEARCH_SEARCH_TOOL"] = "web_search_20250305"
+os.environ["RESEARCH_SEARCH_TOOL"] = "web_search_20260209"
 os.environ["RESEARCH_MAX_SEARCHES"] = "10"
 out, msgs = run([NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(10, 10, 1),
                     content=[NS(type="server_tool_use", name="code_execution", input={"code": "x"}),
                              text("The search tool hit its usage limit, so this is background knowledge.")])])
 tool = msgs.calls[0]["tools"][0]
-check("search tool type can be overridden", tool["type"] == "web_search_20250305")
+check("search tool type can be overridden", tool["type"] == "web_search_20260209")
 check("max_uses can be overridden", tool["max_uses"] == 10)
 check("'no search' wording is counted", cr.STATS.text_says_no_search == 1)
 check("non-search tool block does not count as a search", cr.STATS.searches == 0)

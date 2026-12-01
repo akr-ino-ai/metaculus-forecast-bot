@@ -103,7 +103,11 @@ async def research_with_web_search(
     #   RESEARCH_SEARCH_TOOL: web_search_20260209 (dynamic filtering, the model
     #     filters results with code) or web_search_20250305 (basic).
     #   RESEARCH_MAX_SEARCHES: max_uses for the tool.
-    search_tool = os.getenv("RESEARCH_SEARCH_TOOL") or "web_search_20260209"
+    # Default is the basic tool: in the 2026-12-01 dry runs, web_search_20260209
+    # batched searches in one code cell, hit max_uses mid-cell ("Server tool use
+    # limit exceeded during code execution") and lost those results; 5 of 10
+    # research texts fell back to background knowledge. The basic tool had 0.
+    search_tool = os.getenv("RESEARCH_SEARCH_TOOL") or "web_search_20250305"
     max_searches = int(os.getenv("RESEARCH_MAX_SEARCHES") or max_searches)
     tools = [{"type": search_tool, "name": "web_search", "max_uses": max_searches}]
 
