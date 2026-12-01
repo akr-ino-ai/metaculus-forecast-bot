@@ -765,8 +765,7 @@ if __name__ == "__main__":
     # piggyback on the forecasting_tools SDK constants and need updating
     # whenever those rotate seasons.
     TOURNAMENT_URLS = {
-        "tournament": "https://www.metaculus.com/tournament/fall-futureeval-2026/",
-        "metaculus_cup": "https://www.metaculus.com/tournament/metaculus-cup-fall-2026/",
+        "tournament": "https://www.metaculus.com/tournament/fall-futureeval-2026/",        "metaculus_cup": "https://www.metaculus.com/tournament/metaculus-cup-fall-2026/",
         "test_questions": "https://www.metaculus.com/tournament/bot-testing-area/",
     }
 
@@ -775,17 +774,25 @@ if __name__ == "__main__":
     # summary printers below.
     client = MetaculusClient()
     if run_mode == "tournament":
-        seasonal_tournament_reports = asyncio.run(
-            template_bot.forecast_on_tournament(
-                client.CURRENT_AI_COMPETITION_ID, return_exceptions=True
-            )
-        )
+        # MiniBench first: its questions are open for only 3 hours.
+        # The seasonal tournament is off unless INCLUDE_SEASONAL_TOURNAMENT=true
+        # (2026-12-01 decision: MiniBench only until the spring season; the
+        # first seasonal run would forecast every open question at once).
         minibench_reports = asyncio.run(
             template_bot.forecast_on_tournament(
                 client.CURRENT_MINIBENCH_ID, return_exceptions=True
             )
         )
-        forecast_reports = seasonal_tournament_reports + minibench_reports
+        seasonal_tournament_reports = []
+        if os.getenv("INCLUDE_SEASONAL_TOURNAMENT", "false").lower() == "true":
+            seasonal_tournament_reports = asyncio.run(
+                template_bot.forecast_on_tournament(
+                    client.CURRENT_AI_COMPETITION_ID, return_exceptions=True
+                )
+            )
+        else:
+            logger.info("Seasonal tournament skipped (INCLUDE_SEASONAL_TOURNAMENT is not true)")
+        forecast_reports = minibench_reports + seasonal_tournament_reports
     elif run_mode == "metaculus_cup":
         # The Metaculus Cup may be uninitialized near the start of a season
         # (Jan/May/Sep). MetaculusClient.ACX_2025_TOURNAMENT = 32564 and

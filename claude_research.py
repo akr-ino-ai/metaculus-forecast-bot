@@ -9,8 +9,18 @@ back to background knowledge. Calling the SDK directly lets us
   - see every search result block and its error code, and
   - count searches and cost ourselves.
 
+Per-question limits (independent review r1, 2026-12-01): each resumed request
+is a new request with its own `max_uses`, so the totals are enforced here
+across resumes. A question stops resuming once it has used `max_searches`
+searches in total or spent `RESEARCH_MAX_COST_USD` (default $1).
+
+Failures never raise: an API error, a refusal or an empty answer returns ""
+(the forecast is then made from background knowledge) and is counted in STATS.
+Raising would make the question fail and be researched again on every
+20-minute run.
+
 Logs one line per question:
-  [research] searches=<n> results=<n> errors={code: n} pauses=<n> stop=<reason> cost=$x
+  [research] ... searches=<n> results=<n> errors={code: n} pauses=<n> stop=<reason> cost=$x
 """
 from __future__ import annotations
 
@@ -24,14 +34,19 @@ import anthropic
 
 logger = logging.getLogger(__name__)
 
-# Prices for the research model (USD per million tokens) and per search.
-# Claude Opus 5.5: $4 input / $20 output, cache reads $0.20. Web search: $10 per 1,000.
+# Prices (USD per million tokens) and per search: Opus 5.5 $4 / $20,
+# Fable 5.2 $8 / $40. Cache reads are 0.05x input, 5-minute cache writes
+# 1.25x input. Web search: $10 per 1,000 searches.
 _PRICES = {
     "claude-opus-5-5": {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.0},
+    "claude-fable-5-2": {"input": 8.0, "output": 40.0, "cache_read": 0.40, "cache_write": 10.0},
 }
 _SEARCH_PRICE = 10.0 / 1000
 
 MAX_PAUSE_RESUMES = 4
+MAX_SEARCHES_CAP = 10  # upper bound for the RESEARCH_MAX_SEARCHES override
+DEFAULT_MAX_COST_USD = 1.0
+_NO_SEARCH_PHRASES = ("usage limit", "search limit", "background knowledge", "limit exceeded")
 
 
 @dataclass
@@ -43,6 +58,10 @@ class ResearchStats:
     cost_usd: float = 0.0
     no_search_questions: int = 0
     text_says_no_search: int = 0
+    refusals: int = 0
+    api_failures: int = 0
+    empty_research: int = 0
+    capped: Counter = field(default_factory=Counter)
 
     def summary(self) -> str:
         return (
@@ -50,6 +69,8 @@ class ResearchStats:
             f"results={self.results} errors={dict(self.errors)} "
             f"questions_without_search_results={self.no_search_questions} "
             f"text_says_no_search={self.text_says_no_search} "
+            f"refusals={self.refusals} api_failures={self.api_failures} "
+            f"empty_research={self.empty_research} capped={dict(self.capped)} "
             f"cost=${self.cost_usd:.4f}"
         )
 
@@ -74,8 +95,14 @@ def _get_client() -> anthropic.AsyncAnthropic:
     return _client
 
 
-def _cost(model: str, usage) -> float:
+def _cost(model: str, usage, requested_model: str = "") -> float:
+    """Cost of one response, priced by the model that actually answered."""
     p = _PRICES.get(model)
+    if p is None:
+        logger.warning(
+            f"[research] no price for model {model!r}; using {requested_model!r} prices"
+        )
+        p = _PRICES.get(requested_model)
     if p is None:
         return 0.0
     cost = (
@@ -90,6 +117,30 @@ def _cost(model: str, usage) -> float:
     return cost
 
 
+def _env_int(name: str, default: int, low: int, high: int) -> int:
+    raw = os.getenv(name)
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning(f"[research] {name}={raw!r} is not a number; using {default}")
+        return default
+    return max(low, min(high, value))
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning(f"[research] {name}={raw!r} is not a number; using {default}")
+        return default
+    return value if value > 0 else default
+
+
 async def research_with_web_search(
     prompt: str,
     model: str = "claude-opus-5-5",
@@ -102,14 +153,18 @@ async def research_with_web_search(
     # Overridable from the workflow for experiments:
     #   RESEARCH_SEARCH_TOOL: web_search_20260209 (dynamic filtering, the model
     #     filters results with code) or web_search_20250305 (basic).
-    #   RESEARCH_MAX_SEARCHES: max_uses for the tool.
+    #   RESEARCH_MAX_SEARCHES: total searches per question (1..10).
+    #   RESEARCH_MAX_COST_USD: stop resuming once a question has cost this much.
     # Default is the basic tool: in the 2026-12-01 dry runs, web_search_20260209
     # batched searches in one code cell, hit max_uses mid-cell ("Server tool use
     # limit exceeded during code execution") and lost those results; 5 of 10
     # research texts fell back to background knowledge. The basic tool had 0.
     search_tool = os.getenv("RESEARCH_SEARCH_TOOL") or "web_search_20250305"
-    max_searches = int(os.getenv("RESEARCH_MAX_SEARCHES") or max_searches)
-    tools = [{"type": search_tool, "name": "web_search", "max_uses": max_searches}]
+    if search_tool not in ("web_search_20250305", "web_search_20260209"):
+        logger.warning(f"[research] unknown RESEARCH_SEARCH_TOOL={search_tool!r}; using web_search_20250305")
+        search_tool = "web_search_20250305"
+    max_searches = _env_int("RESEARCH_MAX_SEARCHES", max_searches, 1, MAX_SEARCHES_CAP)
+    max_cost = _env_float("RESEARCH_MAX_COST_USD", DEFAULT_MAX_COST_USD)
 
     searches = 0
     results = 0
@@ -118,19 +173,33 @@ async def research_with_web_search(
     pauses = 0
     cost = 0.0
     texts: list[str] = []
+    stop = "none"
+    answered_by = model
+    capped = ""
+    failed = False
 
     while True:
-        response = await client.beta.messages.create(
-            model=model,
-            max_tokens=16000,
-            thinking={"type": "adaptive"},
-            output_config={"effort": effort},
-            tools=tools,
-            messages=messages,
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-        )
-        cost += _cost(model, response.usage)
+        # Each request gets only the searches left for this question.
+        tools = [{"type": search_tool, "name": "web_search", "max_uses": max_searches - searches}]
+        try:
+            response = await client.beta.messages.create(
+                model=model,
+                max_tokens=16000,
+                thinking={"type": "adaptive"},
+                output_config={"effort": effort},
+                tools=tools,
+                messages=messages,
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",
+            )
+        except Exception as e:  # noqa: BLE001 - research must never fail the question
+            logger.warning(f"[research] {question_url} API call failed: {type(e).__name__}: {e}")
+            failed = True
+            stop = f"error:{type(e).__name__}"
+            break
+        answered_by = getattr(response, "model", None) or model
+        cost += _cost(answered_by, response.usage, model)
+        stop = response.stop_reason
 
         for block in response.content:
             block_types[block.type] += 1
@@ -149,25 +218,31 @@ async def research_with_web_search(
             elif block.type == "text" and block.text:
                 texts.append(block.text)
 
-        if response.stop_reason == "pause_turn" and pauses < MAX_PAUSE_RESUMES:
-            pauses += 1
-            messages.append({"role": "assistant", "content": response.content})
-            continue
-        break
+        if response.stop_reason != "pause_turn":
+            break
+        if pauses >= MAX_PAUSE_RESUMES:
+            capped = "pauses"
+            break
+        if searches >= max_searches:
+            capped = "searches"
+            break
+        if cost >= max_cost:
+            capped = "cost"
+            break
+        pauses += 1
+        messages.append({"role": "assistant", "content": response.content})
 
-    research_text = "".join(texts)
-    says_no_search = any(
-        phrase in research_text.lower()
-        for phrase in ("usage limit", "search limit", "background knowledge", "limit exceeded")
-    )
+    research_text = "".join(texts).strip()
+    if stop == "refusal" or failed:
+        research_text = ""
+    says_no_search = any(p in research_text.lower() for p in _NO_SEARCH_PHRASES)
     logger.info(
-        f"[research] {question_url} model={response.model} tool={search_tool} "
+        f"[research] {question_url} model={answered_by} tool={search_tool} "
         f"max_uses={max_searches} searches={searches} results={results} "
-        f"errors={dict(errors)} pauses={pauses} stop={response.stop_reason} "
-        f"text_says_no_search={says_no_search} blocks={dict(block_types)} cost=${cost:.4f}"
+        f"errors={dict(errors)} pauses={pauses} stop={stop} capped={capped or '-'} "
+        f"text_says_no_search={says_no_search} empty={not research_text} "
+        f"blocks={dict(block_types)} cost=${cost:.4f}"
     )
-    if says_no_search:
-        STATS.text_says_no_search += 1
 
     STATS.questions += 1
     STATS.searches += searches
@@ -176,7 +251,15 @@ async def research_with_web_search(
     STATS.cost_usd += cost
     if results == 0:
         STATS.no_search_questions += 1
+    if says_no_search:
+        STATS.text_says_no_search += 1
+    if stop == "refusal":
+        STATS.refusals += 1
+    if failed:
+        STATS.api_failures += 1
+    if not research_text:
+        STATS.empty_research += 1
+    if capped:
+        STATS.capped[capped] += 1
 
-    if response.stop_reason == "refusal":
-        return ""
-    return research_text.strip()
+    return research_text

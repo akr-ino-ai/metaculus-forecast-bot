@@ -122,5 +122,71 @@ check("'no search' wording is counted", cr.STATS.text_says_no_search == 1)
 check("non-search tool block does not count as a search", cr.STATS.searches == 0)
 del os.environ["RESEARCH_SEARCH_TOOL"], os.environ["RESEARCH_MAX_SEARCHES"]
 
+# 6. Searches are capped across resumes: the next request gets only what is left,
+#    and no resume once the total is used up.
+out, msgs = run([
+    NS(model="claude-opus-5-5", stop_reason="pause_turn", usage=usage(10, 10, 3),
+       content=[search_use(), search_ok(1), search_use(), search_ok(1), search_use(), search_ok(1)]),
+    NS(model="claude-opus-5-5", stop_reason="pause_turn", usage=usage(10, 10, 2),
+       content=[search_use(), search_ok(1), search_use(), search_ok(1), text("partial")]),
+    NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(10, 10, 0), content=[text("never")]),
+])
+check("second request gets the remaining searches", msgs.calls[1]["tools"][0]["max_uses"] == 2)
+check("no resume after the search total is used up", len(msgs.calls) == 2)
+check("capped by searches is counted", cr.STATS.capped == {"searches": 1})
+check("partial text is kept when capped", out == "partial")
+
+# 7. Cost cap stops resuming.
+os.environ["RESEARCH_MAX_COST_USD"] = "0.5"
+out, msgs = run([
+    NS(model="claude-opus-5-5", stop_reason="pause_turn", usage=usage(0, 30000, 0), content=[text("a")]),
+    NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(0, 10, 0), content=[text("b")]),
+])
+check("no resume after the cost cap", len(msgs.calls) == 1 and cr.STATS.capped == {"cost": 1})
+del os.environ["RESEARCH_MAX_COST_USD"]
+
+# 8. A refusal after a resume drops the partial text and is counted.
+out, msgs = run([
+    NS(model="claude-opus-5-5", stop_reason="pause_turn", usage=usage(10, 10, 0), content=[text("half")]),
+    NS(model="claude-opus-5-5", stop_reason="refusal", usage=usage(10, 0, 0), content=[]),
+])
+check("refusal after resume returns empty", out == "")
+check("refusal and empty research counted", cr.STATS.refusals == 1 and cr.STATS.empty_research == 1)
+
+
+# 9. An API error does not raise: empty research, counted as a failure.
+class Boom:
+    async def create(self, **kwargs):
+        raise RuntimeError("overloaded")
+
+
+cr.STATS = cr.ResearchStats()
+cr._client = NS(beta=NS(messages=Boom()))
+out = asyncio.run(cr.research_with_web_search("prompt", question_url="q"))
+check("API error returns empty research", out == "" and cr.STATS.api_failures == 1)
+
+# 10. max_tokens stop keeps the text it has.
+out, msgs = run([NS(model="claude-opus-5-5", stop_reason="max_tokens", usage=usage(10, 10, 0),
+                    content=[text("cut off")])])
+check("max_tokens keeps partial text", out == "cut off")
+
+# 11. Bad overrides fall back or are clamped.
+os.environ["RESEARCH_MAX_SEARCHES"] = "abc"
+out, msgs = run([NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(1, 1, 0), content=[text("x")])])
+check("non-number max searches falls back to 5", msgs.calls[0]["tools"][0]["max_uses"] == 5)
+os.environ["RESEARCH_MAX_SEARCHES"] = "999"
+out, msgs = run([NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(1, 1, 0), content=[text("x")])])
+check("large max searches is clamped to 10", msgs.calls[0]["tools"][0]["max_uses"] == 10)
+del os.environ["RESEARCH_MAX_SEARCHES"]
+os.environ["RESEARCH_SEARCH_TOOL"] = "web_search_bogus"
+out, msgs = run([NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(1, 1, 0), content=[text("x")])])
+check("unknown search tool falls back", msgs.calls[0]["tools"][0]["type"] == "web_search_20250305")
+del os.environ["RESEARCH_SEARCH_TOOL"]
+
+# 12. Cost is priced by the model that answered.
+out, msgs = run([NS(model="claude-fable-5-2", stop_reason="end_turn", usage=usage(1_000_000, 0, 0),
+                    content=[text("x")])])
+check("cost uses the answering model's price", abs(cr.STATS.cost_usd - 8.0) < 1e-9)
+
 print("\nfailures:", failures)
 sys.exit(1 if failures else 0)
