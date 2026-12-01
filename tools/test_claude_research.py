@@ -109,5 +109,18 @@ check("question without results is counted", cr.STATS.no_search_questions == 1)
 out, msgs = run([NS(model="claude-opus-5-5", stop_reason="refusal", usage=usage(10, 0, 0), content=[])])
 check("refusal returns empty research", out == "")
 
+# 5. Workflow overrides pick the tool type and max_uses; "no search" wording is counted.
+os.environ["RESEARCH_SEARCH_TOOL"] = "web_search_20250305"
+os.environ["RESEARCH_MAX_SEARCHES"] = "10"
+out, msgs = run([NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(10, 10, 1),
+                    content=[NS(type="server_tool_use", name="code_execution", input={"code": "x"}),
+                             text("The search tool hit its usage limit, so this is background knowledge.")])])
+tool = msgs.calls[0]["tools"][0]
+check("search tool type can be overridden", tool["type"] == "web_search_20250305")
+check("max_uses can be overridden", tool["max_uses"] == 10)
+check("'no search' wording is counted", cr.STATS.text_says_no_search == 1)
+check("non-search tool block does not count as a search", cr.STATS.searches == 0)
+del os.environ["RESEARCH_SEARCH_TOOL"], os.environ["RESEARCH_MAX_SEARCHES"]
+
 print("\nfailures:", failures)
 sys.exit(1 if failures else 0)

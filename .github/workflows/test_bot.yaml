@@ -7,6 +7,17 @@ on:
         description: "Post the forecasts to the bot-testing-area (off = dry run, nothing is posted)"
         type: boolean
         default: false
+      search_tool:
+        description: "Research web search tool (web_search_20260209 = filtered by code, web_search_20250305 = basic)"
+        type: choice
+        options:
+          - web_search_20260209
+          - web_search_20250305
+        default: web_search_20260209
+      max_searches:
+        description: "Maximum web searches per question"
+        type: string
+        default: "5"
 
 # Add concurrency group to prevent parallel runs
 concurrency:
@@ -38,6 +49,8 @@ jobs:
         # Store under Settings --> Secrets and variables --> Actions
         env:
           PUBLISH_TO_METACULUS: ${{ inputs.publish }}
+          RESEARCH_SEARCH_TOOL: ${{ inputs.search_tool }}
+          RESEARCH_MAX_SEARCHES: ${{ inputs.max_searches }}
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }} # replace this with the name of the variable under which you stored your own Metaculus token
           PERPLEXITY_API_KEY: ${{ secrets.PERPLEXITY_API_KEY }}
           EXA_API_KEY: ${{ secrets.EXA_API_KEY }}

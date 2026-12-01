@@ -14,7 +14,9 @@ Logs one line per question:
 """
 from __future__ import annotations
 
+import json
 import logging
+import os
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -40,14 +42,25 @@ class ResearchStats:
     errors: Counter = field(default_factory=Counter)
     cost_usd: float = 0.0
     no_search_questions: int = 0
+    text_says_no_search: int = 0
 
     def summary(self) -> str:
         return (
             f"[research total] questions={self.questions} searches={self.searches} "
             f"results={self.results} errors={dict(self.errors)} "
             f"questions_without_search_results={self.no_search_questions} "
+            f"text_says_no_search={self.text_says_no_search} "
             f"cost=${self.cost_usd:.4f}"
         )
+
+
+def _excerpt(block, limit: int = 1200) -> str:
+    try:
+        data = block.model_dump(exclude_none=True)
+    except AttributeError:
+        data = getattr(block, "__dict__", {"type": getattr(block, "type", "?")})
+    text = json.dumps(data, ensure_ascii=False, default=str)
+    return text if len(text) <= limit else text[:limit] + f"...(+{len(text) - limit} chars)"
 
 
 STATS = ResearchStats()
@@ -86,11 +99,18 @@ async def research_with_web_search(
 ) -> str:
     client = _get_client()
     messages: list = [{"role": "user", "content": prompt}]
-    tools = [{"type": "web_search_20260209", "name": "web_search", "max_uses": max_searches}]
+    # Overridable from the workflow for experiments:
+    #   RESEARCH_SEARCH_TOOL: web_search_20260209 (dynamic filtering, the model
+    #     filters results with code) or web_search_20250305 (basic).
+    #   RESEARCH_MAX_SEARCHES: max_uses for the tool.
+    search_tool = os.getenv("RESEARCH_SEARCH_TOOL") or "web_search_20260209"
+    max_searches = int(os.getenv("RESEARCH_MAX_SEARCHES") or max_searches)
+    tools = [{"type": search_tool, "name": "web_search", "max_uses": max_searches}]
 
     searches = 0
     results = 0
     errors: Counter = Counter()
+    block_types: Counter = Counter()
     pauses = 0
     cost = 0.0
     texts: list[str] = []
@@ -109,6 +129,11 @@ async def research_with_web_search(
         cost += _cost(model, response.usage)
 
         for block in response.content:
+            block_types[block.type] += 1
+            if block.type not in ("text", "thinking", "web_search_tool_result"):
+                # Code the model ran to filter search results, its output, and
+                # any other tool blocks: log a short excerpt for diagnosis.
+                logger.info(f"[research-block] {question_url} {_excerpt(block)}")
             if block.type == "server_tool_use" and block.name == "web_search":
                 searches += 1
             elif block.type == "web_search_tool_result":
@@ -126,11 +151,19 @@ async def research_with_web_search(
             continue
         break
 
-    logger.info(
-        f"[research] {question_url} model={response.model} searches={searches} "
-        f"results={results} errors={dict(errors)} pauses={pauses} "
-        f"stop={response.stop_reason} cost=${cost:.4f}"
+    research_text = "".join(texts)
+    says_no_search = any(
+        phrase in research_text.lower()
+        for phrase in ("usage limit", "search limit", "background knowledge", "limit exceeded")
     )
+    logger.info(
+        f"[research] {question_url} model={response.model} tool={search_tool} "
+        f"max_uses={max_searches} searches={searches} results={results} "
+        f"errors={dict(errors)} pauses={pauses} stop={response.stop_reason} "
+        f"text_says_no_search={says_no_search} blocks={dict(block_types)} cost=${cost:.4f}"
+    )
+    if says_no_search:
+        STATS.text_says_no_search += 1
 
     STATS.questions += 1
     STATS.searches += searches
@@ -142,4 +175,4 @@ async def research_with_web_search(
 
     if response.stop_reason == "refusal":
         return ""
-    return "".join(texts).strip()
+    return research_text.strip()
