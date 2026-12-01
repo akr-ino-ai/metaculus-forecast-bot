@@ -207,6 +207,24 @@ check("resumed configuration error is counted and costed",
       cr.STATS.config_failures == 1 and cr.STATS.cost_usd > 0.2 and cr.STATS.capped == {"error": 1})
 
 
+# 9b2b. Resumed configuration error with no text so far: empty research.
+class PauseNoTextThenBadRequest(PauseThenBadRequest):
+    async def create(self, **kwargs):
+        self.n += 1
+        if self.n == 1:
+            return NS(model="claude-opus-5-5", stop_reason="pause_turn", usage=usage(10, 10, 1),
+                      content=[search_use(), search_ok(3)])
+        req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+        raise anthropic.BadRequestError("bad", response=httpx.Response(400, request=req), body=None)
+
+
+cr.STATS = cr.ResearchStats()
+cr._client = NS(beta=NS(messages=PauseNoTextThenBadRequest()))
+out = asyncio.run(cr.research_with_web_search("prompt", question_url="q"))
+check("resumed configuration error without text gives empty research",
+      out == "" and cr.STATS.empty_research == 1 and cr.STATS.capped == {"error": 1})
+
+
 # 9b3. TypeError (SDK rejects an argument) raises on the first request.
 class Typo:
     async def create(self, **kwargs):

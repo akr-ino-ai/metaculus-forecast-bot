@@ -60,7 +60,7 @@ _CONFIG_ERRORS = (
     anthropic.NotFoundError,
     TypeError,
 )
-CUT_SHORT_NOTE = "(Research was cut short by the per-question limit and may be incomplete.)\n\n"
+CUT_SHORT_NOTE = "(Research was cut short (per-question limit or an API error) and may be incomplete.)\n\n"
 _NO_SEARCH_PHRASES = ("usage limit", "search limit", "background knowledge", "limit exceeded")
 
 
