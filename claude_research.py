@@ -19,9 +19,11 @@ error, a refusal or an empty answer returns "" (the forecast is then made from
 background knowledge) and is counted in STATS. Raising would make the question
 fail and be researched again on every 20-minute run.
 Configuration errors (bad request, authentication, permission, not found, or a
-TypeError from an SDK that does not accept an argument) do raise: they cost
-nothing, would repeat on every question, and must not silently turn every
-forecast into a no-research one (independent review r2, N1).
+TypeError from an SDK that does not accept an argument) on the first request do
+raise: they cost nothing, would repeat on every question, and must not silently
+turn every forecast into a no-research one (independent review r2, N1). On a
+resumed request they do not raise (the earlier requests were already paid for);
+the research so far is used and marked as cut short.
 
 Logs one line per question:
   [research] ... searches=<n> results=<n> errors={code: n} pauses=<n> stop=<reason> cost=$x
@@ -206,10 +208,23 @@ async def research_with_web_search(
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
             )
-        except _CONFIG_ERRORS:
+        except _CONFIG_ERRORS as e:
             STATS.config_failures += 1
-            logger.exception(f"[research] {question_url} configuration error; not retrying")
-            raise
+            if pauses == 0:
+                # First request: nothing was spent, and the same error would
+                # repeat on every question. Fail the question loudly.
+                logger.exception(f"[research] {question_url} configuration error; not retrying")
+                raise
+            # A resumed request failed: the earlier requests were paid for, so
+            # keep what we have instead of failing the question and paying for
+            # the research again on the next run (independent review r3, new-1).
+            logger.warning(
+                f"[research] {question_url} resumed request failed: {type(e).__name__}: {e}; "
+                f"using the research so far"
+            )
+            stop = f"error:{type(e).__name__}"
+            capped = "error"
+            break
         except Exception as e:  # noqa: BLE001 - transient: research must not fail the question
             logger.warning(f"[research] {question_url} API call failed: {type(e).__name__}: {e}")
             failed = True

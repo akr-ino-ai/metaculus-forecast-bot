@@ -59,10 +59,11 @@ To run a different script under the same workflows, edit the `uv run python main
 - `test_bot.yaml` — manual-trigger smoke test against the bot-testing-area tournament.
 - `run_bot_on_tournament.yaml` — MiniBench (plus the seasonal tournament only if `INCLUDE_SEASONAL_TOURNAMENT=true`). Posts forecasts (`PUBLISH_TO_METACULUS: "true"`). Its 20-minute schedule is commented out until it is approved.
 - `run_bot_on_metaculus_cup.yaml` — Metaculus Cup, dry run only (schedule commented out).
+- `review_bot.yaml` — scores the bot's resolved forecasts; read-only, no LLM cost (schedule commented out).
 
 **Caution:** `main_with_no_framework.py` ignores `PUBLISH_TO_METACULUS` and the MiniBench-only setting (`SUBMIT_PREDICTION = True` posts to the seasonal tournament). This bot does not use it.
 
-**To run `main_with_no_framework.py` via GitHub Actions instead of `main.py`:** open the workflow file you want and change `uv run python main.py` to `uv run python main_with_no_framework.py`. That's the only change required.
+**(Template note, not used here) To run `main_with_no_framework.py` via GitHub Actions instead of `main.py`:** open the workflow file you want and change `uv run python main.py` to `uv run python main_with_no_framework.py`. That's the only change required.
 
 ## Editing in GitHub UI
 Remember that you can edit a bot non locally by clicking on a file in Github, and then clicking the 'Edit this file' button. Whether you develop locally or not, when making edits, attempt to do things that you think others have not tried, as this will help further innovation in the field more than doing something that has already been done. Feel free to ask about what has or has not been tried in the Discord, see [other bot's self-descriptions](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#what-are-other-bots-doing), or read bot's [open source code](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#open-source-bots). Remember you don't have to build on this template at all — forking one of the higher-ranked [open source bots](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#open-source-bots) is a perfectly good way to start.

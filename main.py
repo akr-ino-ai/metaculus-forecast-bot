@@ -826,17 +826,24 @@ if __name__ == "__main__":
             )
         )
 
-    template_bot.log_report_summary(forecast_reports)
+    # Research totals first: log_report_summary may raise when a question
+    # failed, and these lines must still be printed (independent review r3, new-2).
     # Research cost is not in the framework's cost total (it bypasses litellm).
     logger.info(RESEARCH_STATS.summary())
     print(RESEARCH_STATS.summary())
-    if RESEARCH_STATS.api_failures or RESEARCH_STATS.empty_research:
+    if (
+        RESEARCH_STATS.api_failures
+        or RESEARCH_STATS.empty_research
+        or RESEARCH_STATS.config_failures
+    ):
         # Shown as a yellow annotation on the GitHub Actions run page.
         print(
             f"::warning::Research failed or was empty for "
             f"{RESEARCH_STATS.empty_research} of {RESEARCH_STATS.questions} question(s) "
-            f"(API failures: {RESEARCH_STATS.api_failures}); those were forecast without research."
+            f"(API failures: {RESEARCH_STATS.api_failures}, configuration errors: "
+            f"{RESEARCH_STATS.config_failures}); empty ones were forecast without research."
         )
+    template_bot.log_report_summary(forecast_reports)
     print_run_summary_banner(
         forecast_reports,
         will_publish=publish_to_metaculus,
