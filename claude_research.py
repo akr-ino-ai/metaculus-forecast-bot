@@ -52,6 +52,7 @@ _SEARCH_PRICE = 10.0 / 1000
 MAX_PAUSE_RESUMES = 4
 MAX_SEARCHES_CAP = 10  # upper bound for the RESEARCH_MAX_SEARCHES override
 DEFAULT_MAX_COST_USD = 1.0
+MAX_SOURCES_LISTED = 20
 _CONFIG_ERRORS = (
     anthropic.BadRequestError,
     anthropic.AuthenticationError,
@@ -189,6 +190,7 @@ async def research_with_web_search(
     pauses = 0
     cost = 0.0
     texts: list[str] = []
+    sources: dict[str, str] = {}  # cited url -> title, in first-cited order
     stop = "none"
     answered_by = model
     capped = ""
@@ -251,6 +253,10 @@ async def research_with_web_search(
                     errors[getattr(content, "error_code", "unknown")] += 1
             elif block.type == "text" and block.text:
                 texts.append(block.text)
+                for citation in getattr(block, "citations", None) or []:
+                    url = getattr(citation, "url", None)
+                    if url and url not in sources:
+                        sources[url] = (getattr(citation, "title", None) or "").strip()
 
         # Searches run inside code execution (web_search_20260209) may not show
         # up as blocks; the billed count in usage covers them.
@@ -277,12 +283,20 @@ async def research_with_web_search(
         research_text = ""
     elif capped and research_text:
         research_text = CUT_SHORT_NOTE + research_text
+    if research_text and sources:
+        # The text blocks carry their sources only as citation objects; without
+        # this list the forecaster and the posted summary never see the URLs
+        # (2026-12-01 posted comment: "the research does not include URLs").
+        listed = list(sources.items())[:MAX_SOURCES_LISTED]
+        research_text += "\n\nSources cited in this research:\n" + "\n".join(
+            f"- {title} {url}" if title else f"- {url}" for url, title in listed
+        )
     says_no_search = any(p in research_text.lower() for p in _NO_SEARCH_PHRASES)
     logger.info(
         f"[research] {question_url} model={answered_by} tool={search_tool} "
         f"max_uses={max_searches} searches={searches} results={results} "
         f"errors={dict(errors)} pauses={pauses} stop={stop} capped={capped or '-'} "
-        f"text_says_no_search={says_no_search} empty={not research_text} "
+        f"text_says_no_search={says_no_search} empty={not research_text} sources={len(sources)} "
         f"blocks={dict(block_types)} cost=${cost:.4f}"
     )
 

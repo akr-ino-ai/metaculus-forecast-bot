@@ -204,7 +204,7 @@ cr._client = NS(beta=NS(messages=PauseThenBadRequest()))
 out = asyncio.run(cr.research_with_web_search("prompt", question_url="q"))
 check("resumed configuration error keeps research", out == cr.CUT_SHORT_NOTE + "found things")
 check("resumed configuration error is counted and costed",
-      cr.STATS.config_failures == 1 and cr.STATS.cost_usd > 0.2)
+      cr.STATS.config_failures == 1 and cr.STATS.cost_usd > 0.2 and cr.STATS.capped == {"error": 1})
 
 
 # 9b3. TypeError (SDK rejects an argument) raises on the first request.
@@ -220,7 +220,7 @@ try:
     raised = False
 except TypeError:
     raised = True
-check("TypeError raises", raised)
+check("TypeError raises and is counted", raised and cr.STATS.config_failures == 1)
 
 # 9c. Searches inside code execution are counted from usage.
 out, msgs = run([
@@ -229,6 +229,24 @@ out, msgs = run([
     NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(10, 10, 0), content=[text("y")]),
 ])
 check("searches counted from usage stop the resume", len(msgs.calls) == 1 and cr.STATS.searches == 5)
+
+# 9d. Cited URLs are listed after the research text (once each, in order).
+def cited(t, *pairs):
+    return NS(type="text", text=t,
+              citations=[NS(type="web_search_result_location", url=u, title=ti) for u, ti in pairs])
+
+
+out, msgs = run([NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(10, 10, 1), content=[
+    search_use(), search_ok(2),
+    cited("CBO says 8.15T. ", ("https://cbo.gov/a", "CBO outlook")),
+    cited("Treasury says 7.4T.", ("https://fiscal.treasury.gov/b", ""), ("https://cbo.gov/a", "CBO outlook")),
+])])
+check("cited urls are listed once each, in order",
+      out == "CBO says 8.15T. Treasury says 7.4T.\n\nSources cited in this research:\n"
+             "- CBO outlook https://cbo.gov/a\n- https://fiscal.treasury.gov/b")
+out, msgs = run([NS(model="claude-opus-5-5", stop_reason="refusal", usage=usage(10, 0, 0),
+                    content=[cited("x", ("https://cbo.gov/a", "t"))])])
+check("no source list on a refusal", out == "")
 
 # 10. max_tokens stop keeps the text it has.
 out, msgs = run([NS(model="claude-opus-5-5", stop_reason="max_tokens", usage=usage(10, 10, 0),
