@@ -721,18 +721,21 @@ if __name__ == "__main__":
         max_tokens=64000,
         timeout=160,
     )
-    # Research: the same model with Anthropic's server-side web search tool,
-    # so the bot looks things up itself instead of relying on a news API.
+    # Research: Claude with Anthropic's server-side web search tool, so the bot
+    # looks things up itself instead of relying on a news API. Research was
+    # about $3.2 of the ~$3.3 per question in the 2026-11-30 dry run with
+    # Fable 5.2 / effort high / 8 searches, so it runs on the cheaper Opus 5.5
+    # with effort medium and at most 4 searches.
     claude_researcher = GeneralLlm(
-        model="anthropic/claude-fable-5-2",
+        model="anthropic/claude-opus-5-5",
         thinking={"type": "adaptive"},
-        output_config={"effort": "high"},
+        output_config={"effort": "medium"},
         allowed_openai_params=["output_config"],
         tools=[
             {
                 "type": "web_search_20260209",
                 "name": "web_search",
-                "max_uses": 8,
+                "max_uses": 4,
             }
         ],
         max_tokens=64000,
