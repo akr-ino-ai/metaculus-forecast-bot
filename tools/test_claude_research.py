@@ -265,6 +265,13 @@ check("cited urls are listed once each, in order",
 out, msgs = run([NS(model="claude-opus-5-5", stop_reason="refusal", usage=usage(10, 0, 0),
                     content=[cited("x", ("https://cbo.gov/a", "t"))])])
 check("no source list on a refusal", out == "")
+out, msgs = run([NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(10, 10, 1), content=[
+    cited("Fine.", ("https://x.org/1", "API usage limit\nexplained " + "y" * 300)),
+])])
+check("a page title does not count as 'no search' wording", cr.STATS.text_says_no_search == 0)
+check("page titles are one line and shortened",
+      out.splitlines()[-1].startswith("- API usage limit explained yyy") and "..." in out
+      and len(out.splitlines()[-1]) < 200)
 
 # 10. max_tokens stop keeps the text it has.
 out, msgs = run([NS(model="claude-opus-5-5", stop_reason="max_tokens", usage=usage(10, 10, 0),

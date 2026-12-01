@@ -134,6 +134,11 @@ def _cost(model: str, usage, requested_model: str = "") -> float:
     return cost
 
 
+def _one_line(text: str, limit: int = 150) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
 def _env_int(name: str, default: int, low: int, high: int) -> int:
     raw = os.getenv(name)
     if not raw:
@@ -283,20 +288,24 @@ async def research_with_web_search(
         research_text = ""
     elif capped and research_text:
         research_text = CUT_SHORT_NOTE + research_text
+    # Judge the "no search" wording on the model's own text, before the list of
+    # page titles is added (review r5, light-1).
+    says_no_search = any(p in research_text.lower() for p in _NO_SEARCH_PHRASES)
+    listed: list = []
     if research_text and sources:
         # The text blocks carry their sources only as citation objects; without
         # this list the forecaster and the posted summary never see the URLs
         # (2026-12-01 posted comment: "the research does not include URLs").
+        # Titles come from web pages: keep them on one line and short.
         listed = list(sources.items())[:MAX_SOURCES_LISTED]
         research_text += "\n\nSources cited in this research:\n" + "\n".join(
-            f"- {title} {url}" if title else f"- {url}" for url, title in listed
+            f"- {_one_line(title)} {url}" if title else f"- {url}" for url, title in listed
         )
-    says_no_search = any(p in research_text.lower() for p in _NO_SEARCH_PHRASES)
     logger.info(
         f"[research] {question_url} model={answered_by} tool={search_tool} "
         f"max_uses={max_searches} searches={searches} results={results} "
         f"errors={dict(errors)} pauses={pauses} stop={stop} capped={capped or '-'} "
-        f"text_says_no_search={says_no_search} empty={not research_text} sources={len(sources)} "
+        f"text_says_no_search={says_no_search} empty={not research_text} sources={len(sources)}/{len(listed)} "
         f"blocks={dict(block_types)} cost=${cost:.4f}"
     )
 
