@@ -14,10 +14,14 @@ is a new request with its own `max_uses`, so the totals are enforced here
 across resumes. A question stops resuming once it has used `max_searches`
 searches in total or spent `RESEARCH_MAX_COST_USD` (default $1).
 
-Failures never raise: an API error, a refusal or an empty answer returns ""
-(the forecast is then made from background knowledge) and is counted in STATS.
-Raising would make the question fail and be researched again on every
-20-minute run.
+Transient failures never raise: a rate limit, overload, timeout or server
+error, a refusal or an empty answer returns "" (the forecast is then made from
+background knowledge) and is counted in STATS. Raising would make the question
+fail and be researched again on every 20-minute run.
+Configuration errors (bad request, authentication, permission, not found, or a
+TypeError from an SDK that does not accept an argument) do raise: they cost
+nothing, would repeat on every question, and must not silently turn every
+forecast into a no-research one (independent review r2, N1).
 
 Logs one line per question:
   [research] ... searches=<n> results=<n> errors={code: n} pauses=<n> stop=<reason> cost=$x
@@ -46,6 +50,14 @@ _SEARCH_PRICE = 10.0 / 1000
 MAX_PAUSE_RESUMES = 4
 MAX_SEARCHES_CAP = 10  # upper bound for the RESEARCH_MAX_SEARCHES override
 DEFAULT_MAX_COST_USD = 1.0
+_CONFIG_ERRORS = (
+    anthropic.BadRequestError,
+    anthropic.AuthenticationError,
+    anthropic.PermissionDeniedError,
+    anthropic.NotFoundError,
+    TypeError,
+)
+CUT_SHORT_NOTE = "(Research was cut short by the per-question limit and may be incomplete.)\n\n"
 _NO_SEARCH_PHRASES = ("usage limit", "search limit", "background knowledge", "limit exceeded")
 
 
@@ -60,6 +72,7 @@ class ResearchStats:
     text_says_no_search: int = 0
     refusals: int = 0
     api_failures: int = 0
+    config_failures: int = 0
     empty_research: int = 0
     capped: Counter = field(default_factory=Counter)
 
@@ -70,6 +83,7 @@ class ResearchStats:
             f"questions_without_search_results={self.no_search_questions} "
             f"text_says_no_search={self.text_says_no_search} "
             f"refusals={self.refusals} api_failures={self.api_failures} "
+            f"config_failures={self.config_failures} "
             f"empty_research={self.empty_research} capped={dict(self.capped)} "
             f"cost=${self.cost_usd:.4f}"
         )
@@ -91,7 +105,7 @@ _client: anthropic.AsyncAnthropic | None = None
 def _get_client() -> anthropic.AsyncAnthropic:
     global _client
     if _client is None:
-        _client = anthropic.AsyncAnthropic(timeout=600.0, max_retries=3)
+        _client = anthropic.AsyncAnthropic(timeout=180.0, max_retries=2)
     return _client
 
 
@@ -192,13 +206,18 @@ async def research_with_web_search(
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
             )
-        except Exception as e:  # noqa: BLE001 - research must never fail the question
+        except _CONFIG_ERRORS:
+            STATS.config_failures += 1
+            logger.exception(f"[research] {question_url} configuration error; not retrying")
+            raise
+        except Exception as e:  # noqa: BLE001 - transient: research must not fail the question
             logger.warning(f"[research] {question_url} API call failed: {type(e).__name__}: {e}")
             failed = True
             stop = f"error:{type(e).__name__}"
             break
         answered_by = getattr(response, "model", None) or model
         cost += _cost(answered_by, response.usage, model)
+        searches_before = searches
         stop = response.stop_reason
 
         for block in response.content:
@@ -218,6 +237,12 @@ async def research_with_web_search(
             elif block.type == "text" and block.text:
                 texts.append(block.text)
 
+        # Searches run inside code execution (web_search_20260209) may not show
+        # up as blocks; the billed count in usage covers them.
+        stu = getattr(response.usage, "server_tool_use", None)
+        billed = (getattr(stu, "web_search_requests", 0) or 0) if stu is not None else 0
+        searches = max(searches, searches_before + billed)
+
         if response.stop_reason != "pause_turn":
             break
         if pauses >= MAX_PAUSE_RESUMES:
@@ -235,6 +260,8 @@ async def research_with_web_search(
     research_text = "".join(texts).strip()
     if stop == "refusal" or failed:
         research_text = ""
+    elif capped and research_text:
+        research_text = CUT_SHORT_NOTE + research_text
     says_no_search = any(p in research_text.lower() for p in _NO_SEARCH_PHRASES)
     logger.info(
         f"[research] {question_url} model={answered_by} tool={search_tool} "

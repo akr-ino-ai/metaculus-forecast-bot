@@ -44,6 +44,12 @@ from forecasting_tools import (
 
 from claude_research import STATS as RESEARCH_STATS, research_with_web_search
 
+NO_RESEARCH_NOTE = (
+    "(No research is available for this question: the research step failed or "
+    "returned nothing. Forecast from your background knowledge and the question "
+    "text, and be appropriately uncertain about recent developments.)"
+)
+
 dotenv.load_dotenv()
 logger = logging.getLogger(__name__)
 
@@ -124,7 +130,7 @@ class FallTemplateBot2026(ForecastBot):
     """
 
     _max_concurrent_questions = (
-        1  # Set this to whatever works for your search-provider/ai-model rate limits
+        2  # Research runs 2 questions at a time (MiniBench questions are open only 3 hours)
     )
     _concurrency_limiter = asyncio.Semaphore(_max_concurrent_questions)
     _structure_output_validation_samples = 2
@@ -173,6 +179,8 @@ class FallTemplateBot2026(ForecastBot):
                 research = ""
             else:
                 research = await self.get_llm("researcher", "llm").invoke(prompt)
+            if not research.strip():
+                research = NO_RESEARCH_NOTE
             logger.info(f"Found Research for URL {question.page_url}:\n{research}")
             return research
 
@@ -765,7 +773,10 @@ if __name__ == "__main__":
     # piggyback on the forecasting_tools SDK constants and need updating
     # whenever those rotate seasons.
     TOURNAMENT_URLS = {
-        "tournament": "https://www.metaculus.com/tournament/fall-futureeval-2026/",        "metaculus_cup": "https://www.metaculus.com/tournament/metaculus-cup-fall-2026/",
+        # MiniBench comes first and the seasonal tournament is usually off;
+        # the link below is the seasonal one (the MiniBench page URL is unverified).
+        "tournament": "https://www.metaculus.com/tournament/fall-futureeval-2026/",
+        "metaculus_cup": "https://www.metaculus.com/tournament/metaculus-cup-fall-2026/",
         "test_questions": "https://www.metaculus.com/tournament/bot-testing-area/",
     }
 
@@ -819,6 +830,13 @@ if __name__ == "__main__":
     # Research cost is not in the framework's cost total (it bypasses litellm).
     logger.info(RESEARCH_STATS.summary())
     print(RESEARCH_STATS.summary())
+    if RESEARCH_STATS.api_failures or RESEARCH_STATS.empty_research:
+        # Shown as a yellow annotation on the GitHub Actions run page.
+        print(
+            f"::warning::Research failed or was empty for "
+            f"{RESEARCH_STATS.empty_research} of {RESEARCH_STATS.questions} question(s) "
+            f"(API failures: {RESEARCH_STATS.api_failures}); those were forecast without research."
+        )
     print_run_summary_banner(
         forecast_reports,
         will_publish=publish_to_metaculus,

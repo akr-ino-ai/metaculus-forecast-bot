@@ -39,10 +39,18 @@ for name, publishes in [
     check(f"{name}: permissions are read-only", wf.get("permissions") == {"contents": "read"})
     check(f"{name}: only the secrets it uses",
           {k for k, v in env.items() if "secrets." in str(v)} == {"METACULUS_TOKEN", "ANTHROPIC_API_KEY"})
-    # yaml parses the key "on" as True
+    # yaml parses the key "on" as True. The schedule check changes when the
+    # schedule is enabled (separate approval).
     triggers = wf[True]
     check(f"{name}: no schedule and no pull_request trigger",
           "schedule" not in (triggers or {}) and "pull_request" not in (triggers or {}))
+
+wf = load("review_bot.yaml")
+job = wf["jobs"]["review_job"]
+check("review_bot.yaml: has timeout-minutes", isinstance(job.get("timeout-minutes"), int))
+check("review_bot.yaml: permissions are read-only", wf.get("permissions") == {"contents": "read"})
+review_step = next(s for s in job["steps"] if s.get("name") == "Review forecasts")
+check("review_bot.yaml: inputs are not pasted into the script", "${{" not in review_step["run"])
 
 print("\nfailures:", failures)
 sys.exit(1 if failures else 0)

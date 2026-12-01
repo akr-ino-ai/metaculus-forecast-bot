@@ -101,7 +101,7 @@ out, msgs = run([paused] * (cr.MAX_PAUSE_RESUMES + 1))
 check("pause resumes are capped", len(msgs.calls) == cr.MAX_PAUSE_RESUMES + 1)
 
 # 3. No search results counts as a question without search results.
-out, msgs = run([NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(10, 10, 1),
+out, msgs = run([NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(10, 10, 0),
                     content=[search_use(), search_err("max_uses_exceeded"), text("from memory")])])
 check("question without results is counted", cr.STATS.no_search_questions == 1)
 
@@ -112,7 +112,7 @@ check("refusal returns empty research", out == "")
 # 5. Workflow overrides pick the tool type and max_uses; "no search" wording is counted.
 os.environ["RESEARCH_SEARCH_TOOL"] = "web_search_20260209"
 os.environ["RESEARCH_MAX_SEARCHES"] = "10"
-out, msgs = run([NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(10, 10, 1),
+out, msgs = run([NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(10, 10, 0),
                     content=[NS(type="server_tool_use", name="code_execution", input={"code": "x"}),
                              text("The search tool hit its usage limit, so this is background knowledge.")])])
 tool = msgs.calls[0]["tools"][0]
@@ -134,7 +134,7 @@ out, msgs = run([
 check("second request gets the remaining searches", msgs.calls[1]["tools"][0]["max_uses"] == 2)
 check("no resume after the search total is used up", len(msgs.calls) == 2)
 check("capped by searches is counted", cr.STATS.capped == {"searches": 1})
-check("partial text is kept when capped", out == "partial")
+check("partial text is kept and marked when capped", out == cr.CUT_SHORT_NOTE + "partial")
 
 # 7. Cost cap stops resuming.
 os.environ["RESEARCH_MAX_COST_USD"] = "0.5"
@@ -164,6 +164,34 @@ cr.STATS = cr.ResearchStats()
 cr._client = NS(beta=NS(messages=Boom()))
 out = asyncio.run(cr.research_with_web_search("prompt", question_url="q"))
 check("API error returns empty research", out == "" and cr.STATS.api_failures == 1)
+
+# 9b. A configuration error raises (and costs nothing).
+import anthropic  # noqa: E402
+import httpx  # noqa: E402
+
+
+class BadRequest:
+    async def create(self, **kwargs):
+        req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+        raise anthropic.BadRequestError("bad", response=httpx.Response(400, request=req), body=None)
+
+
+cr.STATS = cr.ResearchStats()
+cr._client = NS(beta=NS(messages=BadRequest()))
+try:
+    asyncio.run(cr.research_with_web_search("prompt", question_url="q"))
+    raised = False
+except anthropic.BadRequestError:
+    raised = True
+check("configuration error raises", raised and cr.STATS.config_failures == 1)
+
+# 9c. Searches inside code execution are counted from usage.
+out, msgs = run([
+    NS(model="claude-opus-5-5", stop_reason="pause_turn", usage=usage(10, 10, 5),
+       content=[NS(type="server_tool_use", name="code_execution", input={}), text("x")]),
+    NS(model="claude-opus-5-5", stop_reason="end_turn", usage=usage(10, 10, 0), content=[text("y")]),
+])
+check("searches counted from usage stop the resume", len(msgs.calls) == 1 and cr.STATS.searches == 5)
 
 # 10. max_tokens stop keeps the text it has.
 out, msgs = run([NS(model="claude-opus-5-5", stop_reason="max_tokens", usage=usage(10, 10, 0),

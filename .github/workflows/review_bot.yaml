@@ -18,10 +18,14 @@ concurrency:
 # forecasts, spends nothing on LLMs, and publishes nothing.
 # The weekly run is off by default: set the repository variable REVIEW_BOT_ENABLED to
 # true to turn it on. Running it by hand always works.
+permissions:
+  contents: read
+
 jobs:
   review_job:
     if: vars.REVIEW_BOT_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 30 # stop a stuck run (GitHub default is 360)
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -37,10 +41,11 @@ jobs:
       - name: Review forecasts
         run: |
           uv run bot-review review \
-            --resolved-since ${{ inputs.days || 30 }} \
+            --resolved-since "$REVIEW_DAYS" \
             --output review.json \
             --summary review.md
         env:
+          REVIEW_DAYS: ${{ inputs.days || 30 }} # passed as data, not pasted into the script
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
       - name: Show the summary in the run page
         run: cat review.md >> $GITHUB_STEP_SUMMARY

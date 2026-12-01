@@ -49,7 +49,7 @@ You can run any workflow against any branch — no need to merge to `main` first
 2. In the repo's Actions tab, pick the workflow you want to run (e.g. `Test Bot`) and click **Run workflow** (top right).
 3. Use the **"Use workflow from"** dropdown to select your branch instead of `main`, then click the green **Run workflow** button.
 
-The runner checks out your branch and uses the repo's existing secrets — those are scoped to the repo, not the branch, so they work for any branch in the same repo. This works for all three workflows.
+The runner checks out your branch and uses the repo's existing secrets — those are scoped to the repo, not the branch, so they work for any branch in the same repo. This works for all four workflows.
 
 ## API Keys
 Instructions for getting your METACULUS_TOKEN, OPENROUTER_API_KEY, or optional search provider API keys (AskNews, Exa, Perplexity, etc) are listed on the "Getting Started" section of the [resources](https://www.metaculus.com/notebooks/38928/ai-benchmark-resources/#want-to-join-the-ai-forecasting-benchmark) page.
@@ -59,6 +59,8 @@ To run a different script under the same workflows, edit the `uv run python main
 - `test_bot.yaml` — manual-trigger smoke test against the bot-testing-area tournament.
 - `run_bot_on_tournament.yaml` — MiniBench (plus the seasonal tournament only if `INCLUDE_SEASONAL_TOURNAMENT=true`). Posts forecasts (`PUBLISH_TO_METACULUS: "true"`). Its 20-minute schedule is commented out until it is approved.
 - `run_bot_on_metaculus_cup.yaml` — Metaculus Cup, dry run only (schedule commented out).
+
+**Caution:** `main_with_no_framework.py` ignores `PUBLISH_TO_METACULUS` and the MiniBench-only setting (`SUBMIT_PREDICTION = True` posts to the seasonal tournament). This bot does not use it.
 
 **To run `main_with_no_framework.py` via GitHub Actions instead of `main.py`:** open the workflow file you want and change `uv run python main.py` to `uv run python main_with_no_framework.py`. That's the only change required.
 
@@ -106,7 +108,7 @@ uv run python main.py --mode test_questions
 ```
 You'll see a one-line startup banner, forecasting progress logs, then a `🎉 Bot submitted N forecast(s)` banner with direct links to each forecast on Metaculus. To see the bot's forecast on those pages, [switch to your bot account](#seeing-your-bots-forecasts).
 
-**Forecast on live AIB tournament + MiniBench:**
+**Forecast on MiniBench (and the seasonal tournament only with `INCLUDE_SEASONAL_TOURNAMENT=true`):**
 ```bash
 uv run python main.py --mode tournament
 ```
