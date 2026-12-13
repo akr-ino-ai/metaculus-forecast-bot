@@ -26,10 +26,11 @@ def run_step_env(wf):
     return next(s for s in steps if s.get("name") == "Run bot").get("env", {})
 
 
-for name, publishes in [
-    ("run_bot_on_tournament.yaml", "true"),
-    ("run_bot_on_metaculus_cup.yaml", None),
-    ("test_bot.yaml", "${{ inputs.publish }}"),
+for name, publishes, schedule in [
+    # Only the tournament workflow runs on a schedule (enabled 2026-12-13 with approval).
+    ("run_bot_on_tournament.yaml", "true", ["7,27,47 * * * *"]),
+    ("run_bot_on_metaculus_cup.yaml", None, None),
+    ("test_bot.yaml", "${{ inputs.publish }}", None),
 ]:
     wf = load(name)
     env = run_step_env(wf)
@@ -39,11 +40,11 @@ for name, publishes in [
     check(f"{name}: permissions are read-only", wf.get("permissions") == {"contents": "read"})
     check(f"{name}: only the secrets it uses",
           {k for k, v in env.items() if "secrets." in str(v)} == {"METACULUS_TOKEN", "ANTHROPIC_API_KEY"})
-    # yaml parses the key "on" as True. The schedule check changes when the
-    # schedule is enabled (separate approval).
-    triggers = wf[True]
-    check(f"{name}: no schedule and no pull_request trigger",
-          "schedule" not in (triggers or {}) and "pull_request" not in (triggers or {}))
+    # yaml parses the key "on" as True.
+    triggers = wf[True] or {}
+    check(f"{name}: no pull_request trigger", "pull_request" not in triggers)
+    crons = [s.get("cron") for s in triggers["schedule"]] if "schedule" in triggers else None
+    check(f"{name}: schedule is {schedule!r}", crons == schedule)
 
 wf = load("review_bot.yaml")
 job = wf["jobs"]["review_job"]
