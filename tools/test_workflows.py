@@ -28,7 +28,7 @@ def run_step_env(wf):
 
 for name, publishes, schedule in [
     # Only the tournament workflow runs on a schedule (enabled 2026-12-13 with approval).
-    ("run_bot_on_tournament.yaml", "true", ["7,27,47 * * * *"]),
+    ("run_bot_on_tournament.yaml", "true", ["13,33,53 * * * *"]),
     ("run_bot_on_metaculus_cup.yaml", None, None),
     ("test_bot.yaml", "${{ inputs.publish }}", None),
 ]:

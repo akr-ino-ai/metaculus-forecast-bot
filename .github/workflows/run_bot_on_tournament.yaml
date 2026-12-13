@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   # 自動投稿は 2026-12-13 に本人承認で有効化（MiniBench 12/14開始）。止めるときはこの2行をコメントに戻す。
   schedule:
-    - cron: "7,27,47 * * * *" # every 20 min, offset off the hour. Make sure to skip already-forecasted questions!
+    - cron: "13,33,53 * * * *" # every 20 min, offset off the hour. Make sure to skip already-forecasted questions!
 
 # Add concurrency group to prevent parallel runs
 concurrency:
