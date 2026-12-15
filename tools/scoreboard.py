@@ -155,7 +155,12 @@ def _answer_location(resolution, scaling: dict, question_type: str) -> float | N
         loc = _location(x, scaling)
     except (ValueError, ZeroDivisionError, KeyError, TypeError):
         return None
-    return loc if math.isfinite(loc) else None
+    if not math.isfinite(loc):
+        return None
+    for edge in (0.0, 1.0):  # an answer exactly on a bound must not fall outside by float noise
+        if abs(loc - edge) < 1e-9:
+            return edge
+    return loc
 
 
 def bin_probability(cdf, resolution, scaling, question_type) -> float | None:

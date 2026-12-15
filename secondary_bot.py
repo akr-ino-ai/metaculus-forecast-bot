@@ -229,6 +229,7 @@ def run_secondary_safely(*, reports, captured, tournament_id, publish, skip_exis
             return SecondaryStats()
         candidates = _select_candidates(reports, captured)
         if not candidates:
+            _say("[secondary] nothing to do: no new numeric-type forecasts in this run")
             return SecondaryStats()
         worker = _Worker(candidates, tournament_id, publish, skip_existing,
                          (env.get("METACULUS_TOKEN") or "").strip(), token, make_client, build)
