@@ -84,13 +84,18 @@ def _needs_detail(post: dict) -> bool:
     return False
 
 
+class MissingForecastField(RuntimeError):
+    """The API did not return the account's own forecasts at all."""
+
+
 def fetch_posts(token: str, tournament, session=requests) -> list[dict]:
     """All posts of a tournament (GET only), with details for resolved questions lacking a score."""
     posts: list[dict] = []
     offset = 0
     while True:
         params = {"tournaments": str(tournament), "limit": PAGE_SIZE, "offset": offset,
-                  "order_by": "published_time"}
+                  "order_by": "published_time",
+                  "with_cp": "true"}  # without it the list has no "my_forecasts" field
         response = session.get(f"{API_BASE}/posts/", params=params, headers=_headers(token),
                                timeout=60)
         response.raise_for_status()
@@ -101,6 +106,9 @@ def fetch_posts(token: str, tournament, session=requests) -> list[dict]:
             break
         offset += PAGE_SIZE
         time.sleep(PAUSE_SECONDS)
+    closed = [q for p in posts for q in _questions_of(p) if q.get("status") in ("closed", "resolved")]
+    if closed and not any("my_forecasts" in q for q in closed):
+        raise MissingForecastField  # never report this as "no forecast"
     for i, post in enumerate(posts):
         if _needs_detail(post):
             time.sleep(PAUSE_SECONDS)
