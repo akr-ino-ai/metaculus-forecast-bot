@@ -135,6 +135,24 @@ class FallTemplateBot2026(ForecastBot):
     _concurrency_limiter = asyncio.Semaphore(_max_concurrent_questions)
     _structure_output_validation_samples = 2
 
+    ##################################### SECOND BOT CAPTURE #####################################
+
+    @staticmethod
+    def _copy_percentiles(percentile_list) -> list[tuple[float, float]] | None:
+        # Copy of the parsed percentiles for the second bot (secondary_bot.py).
+        # Never lets a failure here affect the main bot.
+        try:
+            return [(float(p.percentile), float(p.value)) for p in percentile_list]
+        except Exception:
+            return None
+
+    def _capture_percentiles(self, question, pairs) -> None:
+        try:
+            if pairs is not None:
+                self.captured.append((question, pairs))
+        except Exception:
+            pass
+
     ##################################### RESEARCH #####################################
 
     async def run_research(self, question: MetaculusQuestion) -> str:
@@ -445,7 +463,9 @@ class FallTemplateBot2026(ForecastBot):
             additional_instructions=parsing_instructions,
             num_validation_samples=self._structure_output_validation_samples,
         )
+        copied_percentiles = self._copy_percentiles(percentile_list)
         prediction = NumericDistribution.from_question(percentile_list, question)
+        self._capture_percentiles(question, copied_percentiles)
         logger.info(
             f"Forecasted URL {question.page_url} with prediction: {prediction.declared_percentiles}."
         )
@@ -545,7 +565,9 @@ class FallTemplateBot2026(ForecastBot):
             )
             for percentile in date_percentile_list
         ]
+        copied_percentiles = self._copy_percentiles(percentile_list)
         prediction = NumericDistribution.from_question(percentile_list, question)
+        self._capture_percentiles(question, copied_percentiles)
         logger.info(
             f"Forecasted URL {question.page_url} with prediction: {prediction.declared_percentiles}."
         )
@@ -769,6 +791,9 @@ if __name__ == "__main__":
         },
     )
 
+    # (question, [(percentile, value), ...]) for numeric-type forecasts, read by the second bot.
+    template_bot.captured = []
+
     # Per-mode tournament URL shown in the summary banner footer. These
     # piggyback on the forecasting_tools SDK constants and need updating
     # whenever those rotate seasons.
@@ -826,26 +851,45 @@ if __name__ == "__main__":
             )
         )
 
-    # Research totals first: log_report_summary may raise when a question
-    # failed, and these lines must still be printed (independent review r3, new-2).
-    # Research cost is not in the framework's cost total (it bypasses litellm).
-    logger.info(RESEARCH_STATS.summary())
-    print(RESEARCH_STATS.summary())
-    if (
-        RESEARCH_STATS.api_failures
-        or RESEARCH_STATS.empty_research
-        or RESEARCH_STATS.config_failures
-    ):
-        # Shown as a yellow annotation on the GitHub Actions run page.
-        print(
-            f"::warning::Research failed or was empty for "
-            f"{RESEARCH_STATS.empty_research} of {RESEARCH_STATS.questions} question(s) "
-            f"(API failures: {RESEARCH_STATS.api_failures}, configuration errors: "
-            f"{RESEARCH_STATS.config_failures}); empty ones were forecast without research."
+    try:
+        # Research totals first: log_report_summary may raise when a question
+        # failed, and these lines must still be printed (independent review r3, new-2).
+        # Research cost is not in the framework's cost total (it bypasses litellm).
+        logger.info(RESEARCH_STATS.summary())
+        print(RESEARCH_STATS.summary())
+        if (
+            RESEARCH_STATS.api_failures
+            or RESEARCH_STATS.empty_research
+            or RESEARCH_STATS.config_failures
+        ):
+            # Shown as a yellow annotation on the GitHub Actions run page.
+            print(
+                f"::warning::Research failed or was empty for "
+                f"{RESEARCH_STATS.empty_research} of {RESEARCH_STATS.questions} question(s) "
+                f"(API failures: {RESEARCH_STATS.api_failures}, configuration errors: "
+                f"{RESEARCH_STATS.config_failures}); empty ones were forecast without research."
+            )
+        template_bot.log_report_summary(forecast_reports)
+        print_run_summary_banner(
+            forecast_reports,
+            will_publish=publish_to_metaculus,
+            tournament_url=TOURNAMENT_URLS.get(run_mode),
         )
-    template_bot.log_report_summary(forecast_reports)
-    print_run_summary_banner(
-        forecast_reports,
-        will_publish=publish_to_metaculus,
-        tournament_url=TOURNAMENT_URLS.get(run_mode),
-    )
+    finally:
+        # Second bot (design 08): runs after the main bot's output, also when the
+        # summary above raises. Its import and arguments are inside the try so a
+        # problem there can never change the main bot's result or exit code.
+        try:
+            if run_mode in ("tournament", "test_questions"):
+                from secondary_bot import run_secondary_safely
+
+                run_secondary_safely(
+                    reports=minibench_reports if run_mode == "tournament" else forecast_reports,
+                    captured=template_bot.captured,
+                    tournament_id=client.CURRENT_MINIBENCH_ID if run_mode == "tournament" else "bot-testing-area",
+                    publish=publish_to_metaculus,
+                    skip_existing=run_mode == "tournament",
+                )
+        except Exception as secondary_error:
+            # Type name only: the repository is public, so messages stay out of the log.
+            print(f"::warning::[secondary] did not run: {type(secondary_error).__name__}", flush=True)

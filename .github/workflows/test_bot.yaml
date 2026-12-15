@@ -56,4 +56,5 @@ jobs:
           RESEARCH_SEARCH_TOOL: ${{ inputs.search_tool }}
           RESEARCH_MAX_SEARCHES: ${{ inputs.max_searches }}
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }} # replace this with the name of the variable under which you stored your own Metaculus token
+          METACULUS_TOKEN_SECONDARY: ${{ secrets.METACULUS_TOKEN_SECONDARY }} # second bot (optional; off when the secret is not set)
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

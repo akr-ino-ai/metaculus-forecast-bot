@@ -41,4 +41,5 @@ jobs:
         env:
           PUBLISH_TO_METACULUS: "true" # this workflow posts forecasts (MiniBench only unless INCLUDE_SEASONAL_TOURNAMENT is set)
           METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }} # replace this with the name of the variable under which you stored your own Metaculus token
+          METACULUS_TOKEN_SECONDARY: ${{ secrets.METACULUS_TOKEN_SECONDARY }} # second bot (optional; off when the secret is not set)
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

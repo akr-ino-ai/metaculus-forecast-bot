@@ -1,0 +1,47 @@
+name: Scoreboard
+
+# Read-only: builds the main bot vs second bot scoreboard from GET requests (design 08, section D).
+# Nothing is posted to Metaculus and no model is called.
+on:
+  workflow_dispatch:
+    inputs:
+      tournament:
+        description: "Tournament slug or id (minibench moves to the next round; use the id to pin one, e.g. 33228)"
+        type: string
+        default: "minibench"
+
+permissions:
+  contents: read
+
+jobs:
+  scoreboard_job:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Build scoreboard
+        # The tournament input goes through an environment variable, never into the script text.
+        run: |
+          uv run python tools/scoreboard.py --tournament "$SCOREBOARD_TOURNAMENT" --output scoreboard.md --json scoreboard.json
+        env:
+          SCOREBOARD_TOURNAMENT: ${{ inputs.tournament }}
+          METACULUS_TOKEN: ${{ secrets.METACULUS_TOKEN }}
+          METACULUS_TOKEN_SECONDARY: ${{ secrets.METACULUS_TOKEN_SECONDARY }}
+      - name: Upload scoreboard
+        uses: actions/upload-artifact@v4
+        with:
+          name: scoreboard
+          path: |
+            scoreboard.md
+            scoreboard.json
+          retention-days: 90
